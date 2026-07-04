@@ -1,0 +1,30 @@
+# Lokální dev infrastruktura. Zatím jen Postgres.
+# Redis přidáme až ve Fázi 2 (seat-holds), broker ve Fázi 5.
+#
+# Proměnné se berou z .env (docker compose ho čte automaticky).
+# Spuštění:  docker compose up -d
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ticket-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # host:container — app běží na hostu a připojuje se na localhost:POSTGRES_PORT
+      - '${POSTGRES_PORT}:5432'
+    volumes:
+      # pojmenovaný volume → data přežijí `docker compose down` (bez -v)
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # ostatní služby (a my) poznají, kdy je DB opravdu připravená
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
