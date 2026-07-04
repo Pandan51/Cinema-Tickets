@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { CatalogModule } from './catalog/catalog.module';
+import { InventoryModule } from './inventory/inventory.module';
 import { Env, validateEnv } from './config/env.validation';
 
 @Module({
@@ -33,6 +34,7 @@ import { Env, validateEnv } from './config/env.validation';
       }),
     }),
     CatalogModule,
+    InventoryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
