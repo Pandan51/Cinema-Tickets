@@ -15,21 +15,26 @@ export class InventoryService {
   ) {}
 
   /**
-   * ⚠️ NAIVNÍ verze — SCHVÁLNĚ ROZBITÁ (TOCTOU race).
+   * Hold sedadla s OPTIMISTIC LOCKING guardovaným na `version`.
    *
-   * Mezi čtením stavu (check) a zápisem (use) je časové okno. Dva souběžné
-   * requesty oba přečtou 'available', oba projdou kontrolou a oba zapíšou
-   * 'held' → dvojitá rezervace.
+   * Pozn.: save() na entitě s @VersionColumn v tomto TypeORM race NEuhlídá —
+   * verzi jen inkrementuje (SET version = version + 1), ale WHERE staví jen
+   * podle id a `affected` nikde nekontroluje. Guard si proto píšeme sami:
+   * jeden podmíněný UPDATE a ruční kontrola `affected`.
    *
-   * Pozn.: zápis dělám přes update() bez guardu záměrně. Kdybych použil
-   * save(), @VersionColumn na EventSeat by závod automaticky uhlídal a chybu
-   * bychom neuviděli. To si ukážeme jako opravu v dalším kroku.
+   * Dvě cesty k 409, každá jiný důvod:
+   *  - check state != available → sedadlo je držené/prodané už z DŘÍVE
+   *    potvrzené transakce (rychlá, levná cesta, žádný souběh).
+   *  - affected === 0          → SOUBĚŽNÝ request byl o chlup rychlejší:
+   *    posunul version, takže naše `WHERE version = N` nesedí na žádný řádek.
    */
   async hold(eventSeatId: string): Promise<EventSeat> {
     const seat = await this.eventSeats.findOne({
       where: { id: eventSeatId },
     });
 
+    // findOne je tu hlavně kvůli čisté 404 a hezčí hlášce; skutečný guard
+    // proti závodu je až ten podmíněný UPDATE níž.
     if (!seat) {
       throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
     }
@@ -39,10 +44,27 @@ export class InventoryService {
       );
     }
 
-    // --- okno pro race condition je přesně tady, mezi check a use ---
-    await this.eventSeats.update(eventSeatId, { state: SeatState.Held });
+    // Atomický compare-and-set. Postgres si na řádek vezme zámek → souběžné
+    // UPDATE serializuje. Guard `version = seat.version` znamená: "zapiš jen
+    // když se od mého čtení nic nezměnilo". `.set({ state })` navíc díky
+    // @VersionColumn samo přidá `version = version + 1`.
+    const result = await this.eventSeats
+      .createQueryBuilder()
+      .update(EventSeat)
+      .set({ state: SeatState.Held })
+      .where('id = :id', { id: eventSeatId })
+      .andWhere('version = :version', { version: seat.version })
+      .execute();
 
+    // TADY padá rozhodnutí "prohráli jsme závod": 0 změněných řádků = někdo
+    // jiný stihl posunout version dřív než my.
+    if (result.affected === 0) {
+      throw new ConflictException('Seat was just taken by someone else');
+    }
+
+    // Dorovnáme načtenou instanci, ať vracíme aktuální stav (bez re-fetche).
     seat.state = SeatState.Held;
+    seat.version += 1;
     return seat;
   }
 }
