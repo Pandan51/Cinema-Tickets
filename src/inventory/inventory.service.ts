@@ -3,8 +3,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { EventSeat, SeatState } from '../catalog/entities/event-seat.entity';
 
 @Injectable()
@@ -12,6 +12,8 @@ export class InventoryService {
   constructor(
     @InjectRepository(EventSeat)
     private readonly eventSeats: Repository<EventSeat>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
   ) {}
 
   /**
@@ -66,5 +68,43 @@ export class InventoryService {
     seat.state = SeatState.Held;
     seat.version += 1;
     return seat;
+  }
+
+  /**
+   * Hold sedadla s PESSIMISTIC LOCKING (SELECT ... FOR UPDATE).
+   *
+   * Opačný přístup než hold(): místo "zapiš a zjisti prohru" si řádek PŘEDEM
+   * zamkneme, takže se žádný souboj o zápis nekoná — v jednu chvíli s řádkem
+   * pracuje jen jedna transakce, ostatní BLOKUJÍ ve frontě, dokud necommitneme.
+   *
+   * Nutně běží v transakci: FOR UPDATE drží zámek jen do COMMIT/ROLLBACK.
+   * Mimo transakci by TypeORM hodil PessimisticLockTransactionRequiredError.
+   *
+   * Všimni si: uvnitř zámku stačí prosté save() (které samo o sobě race
+   * neuhlídá — viz hold()). Tady je bezpečné, protože exkluzivitu garantuje
+   * zámek, ne verze. To je jádro rozdílu obou strategií.
+   */
+  async holdPessimistic(eventSeatId: string): Promise<EventSeat> {
+    return this.dataSource.transaction(async (manager) => {
+      const seat = await manager.findOne(EventSeat, {
+        where: { id: eventSeatId },
+        lock: { mode: 'pessimistic_write' }, // → SELECT ... FOR UPDATE
+      });
+
+      if (!seat) {
+        throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
+      }
+      // Re-check POD zámkem: než jsme se dostali na řadu, mohl vítěz stav
+      // změnit. Teď ho ale držíme my, takže mezi checkem a zápisem nikdo
+      // nezasáhne — žádné TOCTOU okno.
+      if (seat.state !== SeatState.Available) {
+        throw new ConflictException(
+          `Seat is not available (state=${seat.state})`,
+        );
+      }
+
+      seat.state = SeatState.Held;
+      return manager.save(seat); // zámek se pustí až s COMMIT po návratu
+    });
   }
 }
