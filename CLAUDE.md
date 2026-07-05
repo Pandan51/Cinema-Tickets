@@ -45,6 +45,32 @@ Drž se pořadí. Neposkakuj dopředu, dokud předchozí fáze nefunguje a není
 4. **gRPC** — vydělit Inventory do samostatné služby, propojit přes `.proto`.
 5. **Broker + Saga + Outbox** — platba a notifikace asynchronně.
 
+## Aktuální stav (poslední session: 2026-07-05)
+
+**Fáze 1 hotová co do race condition.** Sedadlo má stav/verzi na `EventSeat`
+(Seat×Event). Hotové a commitnuté:
+- naivní racy hold → dokázaný zátěžovým testem (`scripts/repro-race.ts`, `npm run repro:race`)
+- **optimistic locking** — conditional UPDATE guardovaný na `version` + kontrola `affected` → čistá 409
+- **pessimistic locking** — `holdPessimistic()` přes transakci + `SELECT ... FOR UPDATE`, endpoint `.../hold-pessimistic`
+
+Důležité zjištění: TypeORM `save()` v tomto projektu **NEvynucuje** optimistic
+lock sám (verzi jen inkrementuje, WHERE je jen podle id, `affected` nekontroluje)
+→ proto ruční conditional UPDATE.
+
+**Rozdělaná práce (NECOMMITNUTÉ) — slow-work experiment:** v `inventory.service.ts`,
+`seed.ts`, `repro-race.ts`. Přidán knob `HOLD_WORK_MS` (umělá práce v holdu; u
+optimistu mimo zámek, u pessimistu pod zámkem) + probe requesty na jiná sedadla.
+Cíl: ukázat, že pomalá práce pod DB zámkem ucpe connection pool a degraduje i
+nesouvisející requesty (→ motivace pro Redis).
+
+**Kde navázat:** doběhnout porovnání — pustit repro pro `optimistic` i
+`pessimistic` s `HOLD_WORK_MS=300` a `PROBE_SEAT_IDS` (probe id vypíše seed).
+Optimistic byl spuštěn, pessimistic zbývá. Očekávání: latence na hot seatu u
+obou podobná (~work), ale probe requesty u pessimistu ~2× pomalejší (ucpaný pool).
+Pak commitnout jako `feat(inventory): add slow-work knob ...`.
+
+**Potom:** release/book lifecycle (`held→available`, `held→booked`) → Fáze 2 (Redis holds s TTL).
+
 ## Klíčové problémy, které řešíme (a nesmíme obejít)
 
 - **Race conditions na sedadlech** — o poslední lístek se perou souběžné requesty. Musí uspět **přesně jeden**. Postupně vyzkoušet a porovnat: optimistic locking (`version`), pessimistic (`SELECT ... FOR UPDATE`), Redis atomic hold (`SET NX PX`).
