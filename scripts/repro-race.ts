@@ -10,15 +10,22 @@
  *
  * Spuštění:
  *   1) docker compose up -d        # Postgres
- *   2) npm run seed                # vypíše "Hot seat A1" EventSeat id
- *   3) npm run start:dev           # app na :3000
+ *   2) npm run seed                # vypíše "Hot seat A1" + probe id
+ *   3) npm run start:dev           # app na :3000  (viz slow-work níž)
  *   4) npm run repro:race -- <eventSeatId> [concurrency] [strategy]
  *
  * strategy = optimistic (default) | pessimistic — přepíná cílový endpoint,
  * ať jde obě lockovací strategie porovnat na stejném zátěžovém profilu.
  *
+ * Slow-work experiment (proč se hold nedělá pod DB zámkem → Redis):
+ *   - server spusť s umělou prací uvnitř holdu:  HOLD_WORK_MS=300 npm run start:dev
+ *   - repro s probe sedadly na JINÝCH řadách:     PROBE_SEAT_IDS=<B1>,<C1>,<D1>
+ *   Probe requesty na jiná sedadla poběží SOUBĚŽNĚ se zátěží na hot seatu.
+ *   optimistic → probes zůstanou rychlé (spojení volná). pessimistic → probes
+ *   se ucpou (blokovaní čekatelé na zámek drží spojení z poolu).
+ *
  * Pozn.: každé sedadlo se dá "spálit" jen jednou (po prvním úspěchu je held).
- * Pro opakované měření pusť znovu `npm run seed` a vezmi nové id.
+ * Pro opakované měření pusť znovu `npm run seed` a vezmi nová id.
  */
 
 // --- Parametry z CLI / env -------------------------------------------------
@@ -31,6 +38,10 @@ const strategy = (
   process.env.STRATEGY ??
   'optimistic'
 ).toLowerCase();
+const probeSeatIds = (process.env.PROBE_SEAT_IDS ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 // Strategie → koncovka endpointu. Kontrakt (POST, 201/409) je stejný.
 const endpointByStrategy: Record<string, string> = {
@@ -63,11 +74,11 @@ interface Attempt {
   ms: number; // doba trvání requestu v milisekundách
 }
 
-async function attemptHold(): Promise<Attempt> {
+async function attemptHold(targetSeatId: string): Promise<Attempt> {
   const start = performance.now();
   try {
     const res = await fetch(
-      `${baseUrl}/inventory/event-seats/${seatId}/${endpoint}`,
+      `${baseUrl}/inventory/event-seats/${targetSeatId}/${endpoint}`,
       { method: 'POST' },
     );
     const body = await res.text();
@@ -86,35 +97,15 @@ async function attemptHold(): Promise<Attempt> {
   }
 }
 
-// --- Hlavní běh ------------------------------------------------------------
+// --- Statistiky ------------------------------------------------------------
 
-async function main(): Promise<void> {
-  console.log(
-    `\n🏁 Vypaluju ${concurrency} souběžných holdů na seat ${seatId}\n` +
-      `   strategie: ${strategy}  (POST .../${endpoint})\n` +
-      `   cíl: ${baseUrl}\n`,
-  );
+const fmt = (n: number) => `${n.toFixed(1)} ms`;
 
-  // Jádro testu: Promise.all NEČEKÁ mezi requesty — všechny vyletí najednou,
-  // takže co nejvíc z nich stihne přečíst stav 'available' DŘÍV, než ho první
-  // zápis stačí změnit. Tím uměle roztáhneme to TOCTOU okno.
-  const wallStart = performance.now();
-  const attempts = await Promise.all(
-    Array.from({ length: concurrency }, () => attemptHold()),
-  );
-  const wallMs = performance.now() - wallStart;
-
-  // --- Vyhodnocení ---------------------------------------------------------
-
+function printStatusBreakdown(attempts: Attempt[]): void {
   const byStatus = new Map<number, number>();
   for (const a of attempts) {
     byStatus.set(a.status, (byStatus.get(a.status) ?? 0) + 1);
   }
-
-  const success = byStatus.get(201) ?? 0; // Nest POST → 201 Created při úspěchu
-  const conflict = byStatus.get(409) ?? 0; // čekaná "prohra" v závodě
-  const other = concurrency - success - conflict;
-
   console.log('📊 Výsledky podle HTTP statusu:');
   for (const [status, count] of [...byStatus.entries()].sort()) {
     const label =
@@ -127,8 +118,61 @@ async function main(): Promise<void> {
             : 'jiné';
     console.log(`   ${status}: ${count}×  — ${label}`);
   }
+}
 
-  // Ukázka jednoho těla pro každý status (ať vidíš, co API vrací).
+function printLatency(attempts: Attempt[]): void {
+  const durations = attempts.map((a) => a.ms).sort((x, y) => x - y);
+  const sum = durations.reduce((acc, d) => acc + d, 0);
+  const pct = (p: number) =>
+    durations[
+      Math.min(durations.length - 1, Math.floor((p / 100) * durations.length))
+    ];
+  console.log(
+    `   min ${fmt(durations[0])} | p50 ${fmt(pct(50))} | p95 ${fmt(pct(95))} | ` +
+      `max ${fmt(durations[durations.length - 1])} | avg ${fmt(sum / durations.length)}`,
+  );
+}
+
+// --- Hlavní běh ------------------------------------------------------------
+
+async function main(): Promise<void> {
+  console.log(
+    `\n🏁 Vypaluju ${concurrency} souběžných holdů na seat ${seatId}\n` +
+      `   strategie: ${strategy}  (POST .../${endpoint})\n` +
+      `   cíl: ${baseUrl}` +
+      (probeSeatIds.length
+        ? `\n   🔬 probe sedadla (souběžně): ${probeSeatIds.length}`
+        : '') +
+      '\n',
+  );
+
+  // Jádro testu: Promise.all NEČEKÁ mezi requesty — všechny vyletí najednou,
+  // takže co nejvíc z nich stihne přečíst stav 'available' DŘÍV, než ho první
+  // zápis stačí změnit. Tím uměle roztáhneme to TOCTOU okno.
+  //
+  // Probe requesty na JINÁ sedadla pouštíme ve STEJNÉM Promise.all, ať soupeří
+  // o connection pool přesně v době, kdy zátěž na hot seatu drží zdroje.
+  const wallStart = performance.now();
+  const [attempts, probes] = await Promise.all([
+    Promise.all(
+      Array.from({ length: concurrency }, () => attemptHold(seatId!)),
+    ),
+    Promise.all(probeSeatIds.map((id) => attemptHold(id))),
+  ]);
+  const wallMs = performance.now() - wallStart;
+
+  // --- Zátěž na hot seatu --------------------------------------------------
+
+  const byStatus = new Map<number, number>();
+  for (const a of attempts) {
+    byStatus.set(a.status, (byStatus.get(a.status) ?? 0) + 1);
+  }
+  const success = byStatus.get(201) ?? 0; // Nest POST → 201 Created při úspěchu
+  const conflict = byStatus.get(409) ?? 0; // čekaná "prohra" v závodě
+  const other = concurrency - success - conflict;
+
+  printStatusBreakdown(attempts);
+
   const sampleByStatus = new Map<number, string>();
   for (const a of attempts) {
     if (!sampleByStatus.has(a.status)) sampleByStatus.set(a.status, a.body);
@@ -138,22 +182,22 @@ async function main(): Promise<void> {
     console.log(`   ${status}: ${body}`);
   }
 
-  // --- Latence -------------------------------------------------------------
-  // Tady je vidět rozdíl strategií: optimistic = poražení selžou HNED (nízké
-  // max), pessimistic = poražení ČEKAJÍ ve frontě na zámek (max roste s N).
-  const durations = attempts.map((a) => a.ms).sort((x, y) => x - y);
-  const sum = durations.reduce((acc, d) => acc + d, 0);
-  const pct = (p: number) =>
-    durations[Math.min(durations.length - 1, Math.floor((p / 100) * durations.length))];
-  const fmt = (n: number) => `${n.toFixed(1)} ms`;
-
-  console.log('\n⏱️  Latence requestů:');
-  console.log(`   min:  ${fmt(durations[0])}`);
-  console.log(`   p50:  ${fmt(pct(50))}`);
-  console.log(`   p95:  ${fmt(pct(95))}`);
-  console.log(`   max:  ${fmt(durations[durations.length - 1])}`);
-  console.log(`   avg:  ${fmt(sum / durations.length)}`);
+  console.log('\n⏱️  Latence zátěže na hot seatu:');
+  printLatency(attempts);
   console.log(`   celkový wall-clock běhu: ${fmt(wallMs)}`);
+
+  // --- Probe requesty (slow-work experiment) -------------------------------
+  // Tady je vidět SKUTEČNÝ rozdíl strategií. Requesty na jiná sedadla by měly
+  // být rychlé — pokud nejsou, znamená to, že jim zátěž na hot seatu ukradla
+  // connection pool (typicky pessimistic + slow-work drží spojení pod zámkem).
+  if (probes.length) {
+    console.log('\n🔬 Probe requesty na JINÁ sedadla (během zátěže):');
+    probes.forEach((p, i) => {
+      console.log(`   ${probeSeatIds[i]}: ${p.status} za ${fmt(p.ms)}`);
+    });
+    console.log('   souhrn:');
+    printLatency(probes);
+  }
 
   // --- Verdikt -------------------------------------------------------------
 

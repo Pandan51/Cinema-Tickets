@@ -66,11 +66,19 @@ async function seed(): Promise<void> {
 
     // Vytiskneme "horké" sedadlo A1 pro pozdější zátěžový test.
     const hotSeat = eventSeats[0];
+    // A "probe" sedadla na jiných řadách (B1, C1, D1) pro slow-work experiment:
+    // měří se latence requestů na JINÁ sedadla během zátěže na hot seatu.
+    // Řady mají po 10 sedadlech → B1=index 10, C1=20, D1=30.
+    const probeSeats = [eventSeats[10], eventSeats[20], eventSeats[30]];
     console.log('✅ Seed hotovo');
     console.log(`   Hall:  ${hall.id} (${hall.name})`);
     console.log(`   Event: ${event.id} (${event.title})`);
     console.log(`   EventSeats: ${eventSeats.length}`);
     console.log(`   👉 Hot seat A1 (EventSeat id pro load test): ${hotSeat.id}`);
+    console.log(
+      `   🔬 Probe seats B1,C1,D1 (pro slow-work experiment): ` +
+        probeSeats.map((s) => s.id).join(','),
+    );
   });
 
   await app.close();

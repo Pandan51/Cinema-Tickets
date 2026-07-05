@@ -17,6 +17,31 @@ export class InventoryService {
   ) {}
 
   /**
+   * Umělá "práce" uvnitř holdu (simulace pomalé operace, např. platby) —
+   * jen pro slow-work experiment. Nastavuje se env proměnnou HOLD_WORK_MS.
+   * Default 0 = žádné zdržení, produkční chování.
+   *
+   * Pointa experimentu je, KDE se tohle zdržení odehraje:
+   *  - optimistic: MIMO zámek/transakci → nedrží se žádné DB spojení.
+   *  - pessimistic: POD zámkem v transakci → drží spojení i řádkový zámek.
+   *
+   * HOLD_WORK_SEAT_ID (volitelné): když je nastavené, zpomalí se JEN tohle
+   * sedadlo. Díky tomu zůstanou "probe" requesty na jiná sedadla levné a
+   * čistě měří, jestli jim zátěž ukradla connection pool.
+   */
+  private workMsFor(eventSeatId: string): number {
+    const ms = Number(process.env.HOLD_WORK_MS ?? 0);
+    if (ms <= 0) return 0;
+    const scoped = process.env.HOLD_WORK_SEAT_ID;
+    if (scoped && scoped !== eventSeatId) return 0;
+    return ms;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
    * Hold sedadla s OPTIMISTIC LOCKING guardovaným na `version`.
    *
    * Pozn.: save() na entitě s @VersionColumn v tomto TypeORM race NEuhlídá —
@@ -45,6 +70,12 @@ export class InventoryService {
         `Seat is not available (state=${seat.state})`,
       );
     }
+
+    // Slow-work MIMO jakýkoli zámek/transakci. findOne své spojení už vrátil,
+    // podmíněný UPDATE si vezme nové až potom → během této práce nedržíme
+    // žádné DB spojení. Ostatní requesty (i na jiná sedadla) tím netrpí.
+    const work = this.workMsFor(eventSeatId);
+    if (work > 0) await this.sleep(work);
 
     // Atomický compare-and-set. Postgres si na řádek vezme zámek → souběžné
     // UPDATE serializuje. Guard `version = seat.version` znamená: "zapiš jen
@@ -102,6 +133,13 @@ export class InventoryService {
           `Seat is not available (state=${seat.state})`,
         );
       }
+
+      // Slow-work POD zámkem: celou tu dobu držíme řádkový zámek I DB spojení
+      // z transakce. Blokovaní čekatelé na zámek drží svá spojení taky →
+      // pool se rychle vyčerpá a trpí i requesty na úplně jiná sedadla.
+      // Přesně proto se dlouhý hold nesmí dělat pod DB zámkem (→ Redis).
+      const work = this.workMsFor(eventSeatId);
+      if (work > 0) await this.sleep(work);
 
       seat.state = SeatState.Held;
       return manager.save(seat); // zámek se pustí až s COMMIT po návratu
