@@ -45,31 +45,30 @@ Drž se pořadí. Neposkakuj dopředu, dokud předchozí fáze nefunguje a není
 4. **gRPC** — vydělit Inventory do samostatné služby, propojit přes `.proto`.
 5. **Broker + Saga + Outbox** — platba a notifikace asynchronně.
 
-## Aktuální stav (poslední session: 2026-07-05)
+## Aktuální stav (poslední session: 2026-07-06)
 
-**Fáze 1 hotová co do race condition.** Sedadlo má stav/verzi na `EventSeat`
-(Seat×Event). Hotové a commitnuté:
+**Fáze 1 HOTOVÁ.** Race condition vyřešená, porovnaná a demonstrovaná. Sedadlo
+má stav/verzi na `EventSeat` (Seat×Event). Vše commitnuté:
 - naivní racy hold → dokázaný zátěžovým testem (`scripts/repro-race.ts`, `npm run repro:race`)
 - **optimistic locking** — conditional UPDATE guardovaný na `version` + kontrola `affected` → čistá 409
 - **pessimistic locking** — `holdPessimistic()` přes transakci + `SELECT ... FOR UPDATE`, endpoint `.../hold-pessimistic`
+- **slow-work experiment** — knob `HOLD_WORK_MS` (+ `HOLD_WORK_SEAT_ID` scope) a `PROBE_SEAT_IDS`
+- **deterministický seed** — `seed.ts` přiřazuje stálá UUIDv5 id (hot seat A1 + probes přežijí re-seed)
 
 Důležité zjištění: TypeORM `save()` v tomto projektu **NEvynucuje** optimistic
 lock sám (verzi jen inkrementuje, WHERE je jen podle id, `affected` nekontroluje)
 → proto ruční conditional UPDATE.
 
-**Rozdělaná práce (NECOMMITNUTÉ) — slow-work experiment:** v `inventory.service.ts`,
-`seed.ts`, `repro-race.ts`. Přidán knob `HOLD_WORK_MS` (umělá práce v holdu; u
-optimistu mimo zámek, u pessimistu pod zámkem) + probe requesty na jiná sedadla.
-Cíl: ukázat, že pomalá práce pod DB zámkem ucpe connection pool a degraduje i
-nesouvisející requesty (→ motivace pro Redis).
+**Výsledek slow-work experimentu (pointa):** oba přístupy vyberou přesně 1 vítěze
+/ 19× čistá 409. Rozdíl je v latenci **probe requestů na jiná sedadla**: optimistic
+~49 ms (rychlé), pessimistic ~380 ms (ucpané). Příčina je **vyčerpaný connection
+pool (default 10), NE řádkový zámek** — pessimistic drží DB spojení po celou dobu
+čekání na zámek + pomalé práce, takže pár pomalých holdů vysaje pool a i nesouvisející
+requesty nedostanou spojení. Optimistic dělá pomalou práci mimo spojení/transakci →
+pool zůstává volný. Tohle je konkrétní motivace přesunout dlouhé holdy do Redisu.
 
-**Kde navázat:** doběhnout porovnání — pustit repro pro `optimistic` i
-`pessimistic` s `HOLD_WORK_MS=300` a `PROBE_SEAT_IDS` (probe id vypíše seed).
-Optimistic byl spuštěn, pessimistic zbývá. Očekávání: latence na hot seatu u
-obou podobná (~work), ale probe requesty u pessimistu ~2× pomalejší (ucpaný pool).
-Pak commitnout jako `feat(inventory): add slow-work knob ...`.
-
-**Potom:** release/book lifecycle (`held→available`, `held→booked`) → Fáze 2 (Redis holds s TTL).
+**Kde navázat:** release/book lifecycle (`held→available`, `held→booked`) — poslední
+kousek Fáze 1 → pak **Fáze 2** (Redis holds s TTL).
 
 ## Klíčové problémy, které řešíme (a nesmíme obejít)
 
