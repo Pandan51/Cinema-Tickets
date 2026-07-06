@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { createHash } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../app.module';
@@ -6,6 +7,34 @@ import { Hall } from '../catalog/entities/hall.entity';
 import { Seat } from '../catalog/entities/seat.entity';
 import { Event } from '../catalog/entities/event.entity';
 import { EventSeat, SeatState } from '../catalog/entities/event-seat.entity';
+
+/**
+ * Deterministické UUID (styl v5) z lidsky čitelného jména. Stejné jméno →
+ * vždy stejné UUID, napříč spuštěními seedu.
+ *
+ * PROČ: PK jsou @PrimaryGeneratedColumn('uuid'), takže defaultně by seed při
+ * každém běhu (po TRUNCATE) vygeneroval NOVÁ náhodná id. Hot seat A1 i probe
+ * sedadla by tak měnila id → uložené příkazy pro zátěžový test i slow-work
+ * scope (HOLD_WORK_SEAT_ID, přibitý na konkrétní id při startu appky) by po
+ * re-seedu přestaly sedět. Deterministická id tuhle třecí plochu odstraní:
+ * nastavíš je jednou a přežijí libovolný počet re-seedů.
+ *
+ * Implementačně je to přesně UUIDv5 (SHA-1 nad namespace + jméno, doplněné
+ * bity verze/varianty) — jen bez extra závislosti, přes vestavěné `crypto`.
+ */
+const SEED_NAMESPACE = Buffer.from('a1b2c3d4e5f647008899aabbccddeeff', 'hex');
+
+function stableUuid(name: string): string {
+  const bytes = createHash('sha1')
+    .update(SEED_NAMESPACE)
+    .update(name)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50; // verze 5
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // varianta RFC 4122
+  const h = bytes.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 /**
  * Seeder. Nest nemá `artisan db:seed`, takže si nabootujeme "application
@@ -31,7 +60,10 @@ async function seed(): Promise<void> {
 
     // 1) Sál
     const hall = await manager.getRepository(Hall).save(
-      manager.getRepository(Hall).create({ name: 'Kino 1' }),
+      manager.getRepository(Hall).create({
+        id: stableUuid('hall:Kino 1'),
+        name: 'Kino 1',
+      }),
     );
 
     // 2) Sedadla: řady A–E, 1–10 → 50 fyzických sedadel
@@ -39,7 +71,12 @@ async function seed(): Promise<void> {
     const seatsPerRow = 10;
     const seats = rowLabels.flatMap((rowLabel) =>
       Array.from({ length: seatsPerRow }, (_, i) =>
-        manager.getRepository(Seat).create({ hall, rowLabel, number: i + 1 }),
+        manager.getRepository(Seat).create({
+          id: stableUuid(`seat:Kino 1:${rowLabel}${i + 1}`),
+          hall,
+          rowLabel,
+          number: i + 1,
+        }),
       ),
     );
     await manager.getRepository(Seat).save(seats);
@@ -47,6 +84,7 @@ async function seed(): Promise<void> {
     // 3) Event v tomto sále
     const event = await manager.getRepository(Event).save(
       manager.getRepository(Event).create({
+        id: stableUuid('event:Duna 3:2026-08-01T19:00:00Z'),
         title: 'Premiéra: Duna 3',
         startsAt: new Date('2026-08-01T19:00:00Z'),
         hall,
@@ -57,6 +95,7 @@ async function seed(): Promise<void> {
     //    Tohle je ten join Seat×Event, na kterém pak řešíme race condition.
     const eventSeats = seats.map((seat) =>
       manager.getRepository(EventSeat).create({
+        id: stableUuid(`eventseat:${event.id}:${seat.id}`),
         event,
         seat,
         state: SeatState.Available,
@@ -74,10 +113,16 @@ async function seed(): Promise<void> {
     console.log(`   Hall:  ${hall.id} (${hall.name})`);
     console.log(`   Event: ${event.id} (${event.title})`);
     console.log(`   EventSeats: ${eventSeats.length}`);
-    console.log(`   👉 Hot seat A1 (EventSeat id pro load test): ${hotSeat.id}`);
+    console.log(
+      `   👉 Hot seat A1 (EventSeat id pro load test): ${hotSeat.id}`,
+    );
     console.log(
       `   🔬 Probe seats B1,C1,D1 (pro slow-work experiment): ` +
         probeSeats.map((s) => s.id).join(','),
+    );
+    console.log(
+      `   ℹ️  Tato id jsou DETERMINISTICKÁ — přežijí re-seed, můžeš si je ` +
+        `napevno uložit do příkazů i HOLD_WORK_SEAT_ID.`,
     );
   });
 
