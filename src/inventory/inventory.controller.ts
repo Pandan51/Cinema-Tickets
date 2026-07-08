@@ -1,4 +1,4 @@
-import { Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {Controller, Param, ParseUUIDPipe, Patch, Post} from '@nestjs/common';
 import { InventoryService } from './inventory.service';
 
 // Controller jen deleguje na service — žádná doménová logika tady (viz CLAUDE.md).
@@ -19,4 +19,17 @@ export class InventoryController {
   holdPessimistic(@Param('id', ParseUUIDPipe) id: string) {
     return this.inventory.holdPessimistic(id);
   }
+
+  @Patch('event-seats/:id/release')
+  release(@Param('id', ParseUUIDPipe) id: string) {
+    return this.inventory.release(id);
+  }
+
+  @Patch('event-seats/:id/book')
+  book(@Param('id', ParseUUIDPipe) id: string) {
+    return this.inventory.book(id);
+  }
+
+
+
 }

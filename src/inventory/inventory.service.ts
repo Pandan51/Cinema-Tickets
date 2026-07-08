@@ -145,4 +145,62 @@ export class InventoryService {
       return manager.save(seat); // zámek se pustí až s COMMIT po návratu
     });
   }
+
+  async release(eventSeatId: string): Promise<EventSeat> {
+    const seat = await this.eventSeats.findOne({
+      where: {
+        id: eventSeatId, },
+    });
+
+    if (!seat) {
+      throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
+    }
+
+    const result = await this.eventSeats
+        .createQueryBuilder()
+        .update(EventSeat)
+        .set({ state: SeatState.Available })
+        .where('id = :id', { id: eventSeatId })
+        .andWhere('state = :state', { state: SeatState.Held })
+        .andWhere('version = :version', { version: seat.version })
+        .execute();
+
+
+    if (result.affected === 0) {
+      throw new ConflictException('Seat is not held');
+    }
+
+    seat.state = SeatState.Available;
+    seat.version += 1;
+    return seat;
+  }
+
+  async book(eventSeatId: string): Promise<EventSeat> {
+    const seat = await this.eventSeats.findOne({
+      where: {
+        id: eventSeatId,
+      }
+    });
+
+    if (!seat) {
+      throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
+    }
+
+    const result = await this.eventSeats
+        .createQueryBuilder()
+        .update(EventSeat)
+        .set({ state: SeatState.Booked })
+        .where('id = :id', { id: eventSeatId })
+        .andWhere('state = :state', { state: SeatState.Held })
+        .andWhere('version = :version', { version: seat.version })
+        .execute();
+
+
+    if (result.affected === 0) {
+      throw new ConflictException('Seat is not held.');
+    }
+    seat.state = SeatState.Booked;
+    seat.version += 1;
+    return seat;
+  }
 }
