@@ -17,6 +17,11 @@ export const envSchema = z.object({
   POSTGRES_USER: z.string().min(1),
   POSTGRES_PASSWORD: z.string().min(1),
   POSTGRES_DB: z.string().min(1),
+
+  REDIS_HOST: z.string().min(1),
+  REDIS_PORT: z.number().int().positive().default(6379),
+  REDIS_PASSWORD: z.string().min(1),
+  REDIS_TTL: z.coerce.number().int().positive().default(600_000),
 });
 
 export type Env = z.infer<typeof envSchema>;

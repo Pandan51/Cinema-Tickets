@@ -25,6 +25,18 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-
+  cache:
+    image: redis:7.4-alpine
+    container_name: ticket-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT}:6379"
+    command: redis-server --requirepass ${REDIS_PASSWORD} --loglevel warning
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a $${REDIS_PASSWORD} ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 5
 volumes:
   pgdata:
+

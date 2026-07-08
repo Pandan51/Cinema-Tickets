@@ -1,11 +1,13 @@
 import {
-  ConflictException,
+  ConflictException, Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { EventSeat, SeatState } from '../catalog/entities/event-seat.entity';
+import Redis from 'ioredis';
+import {REDIS_CLIENT} from "../redis/redis.constants";
 
 @Injectable()
 export class InventoryService {
@@ -14,6 +16,8 @@ export class InventoryService {
     private readonly eventSeats: Repository<EventSeat>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    @Inject(REDIS_CLIENT)
+    private readonly redis: Redis,
   ) {}
 
   /**

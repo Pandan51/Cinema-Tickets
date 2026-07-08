@@ -6,6 +6,7 @@ import { AppService } from './app.service';
 import { CatalogModule } from './catalog/catalog.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { Env, validateEnv } from './config/env.validation';
+import { RedisModule } from "./redis/redis.module";
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { Env, validateEnv } from './config/env.validation';
     }),
     CatalogModule,
     InventoryModule,
+    RedisModule,
   ],
   controllers: [AppController],
   providers: [AppService],
