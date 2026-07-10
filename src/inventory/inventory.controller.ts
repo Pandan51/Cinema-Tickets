@@ -6,6 +6,12 @@ import { InventoryService } from './inventory.service';
 export class InventoryController {
   constructor(private readonly inventory: InventoryService) {}
 
+  //TODO: Change later to hold
+  @Post('event-seats/:id/redisHold')
+  redisHold(eventSeatId: string): Promise<void> {
+    return this.inventory.redisHold(eventSeatId);
+  }
+
   // POST /inventory/event-seats/:id/hold  → optimistic locking (version guard)
   // ParseUUIDPipe → nevalidní id vrátí čistou 400, ne až chybu z DB.
   @Post('event-seats/:id/hold')
@@ -29,7 +35,4 @@ export class InventoryController {
   book(@Param('id', ParseUUIDPipe) id: string) {
     return this.inventory.book(id);
   }
-
-
-
 }

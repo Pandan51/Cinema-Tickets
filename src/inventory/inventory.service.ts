@@ -1,13 +1,10 @@
-import {
-  ConflictException, Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import { EventSeat, SeatState } from '../catalog/entities/event-seat.entity';
+import {ConflictException, Inject, Injectable, NotFoundException,} from '@nestjs/common';
+import {InjectDataSource, InjectRepository} from '@nestjs/typeorm';
+import {DataSource, Repository} from 'typeorm';
+import {EventSeat, SeatState} from '../catalog/entities/event-seat.entity';
 import Redis from 'ioredis';
 import {REDIS_CLIENT} from "../redis/redis.constants";
+import {CollectionFactory} from "@nestjs/cli/lib/schematics";
 
 @Injectable()
 export class InventoryService {
@@ -16,6 +13,7 @@ export class InventoryService {
     private readonly eventSeats: Repository<EventSeat>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    @In
     @Inject(REDIS_CLIENT)
     private readonly redis: Redis,
   ) {}
@@ -44,6 +42,24 @@ export class InventoryService {
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
+  //TODO: Change later to hold
+  async redisHold(eventSeatId: string, holderId: string): Promise<{held: boolean, holderId: string} | NotFoundException | ConflictException> {
+    const seat = await this.getSeatOrFail(eventSeatId);
+
+    if(seat.state !== SeatState.Available)
+    {
+      throw new NotFoundException(`EventSeat ${eventSeatId} is not available.`);
+    }
+
+    const seatHolderId = "holderID";
+    const ms = Number(process.env.HOLD_WORK_MS ?? 0);
+    const ttl = Number(process.env.HOLD_WORK_TTL ?? 0);
+    const ok = await this.redis.set(eventSeatId, holderId, "PX", , "NX");
+
+    if (!ok) throw new ConflictException('Seat is already held');
+    return { held: true, holderId };
+  }
+
 
   /**
    * Hold sedadla s OPTIMISTIC LOCKING guardovaným na `version`.
@@ -60,20 +76,7 @@ export class InventoryService {
    *    posunul version, takže naše `WHERE version = N` nesedí na žádný řádek.
    */
   async hold(eventSeatId: string): Promise<EventSeat> {
-    const seat = await this.eventSeats.findOne({
-      where: { id: eventSeatId },
-    });
-
-    // findOne je tu hlavně kvůli čisté 404 a hezčí hlášce; skutečný guard
-    // proti závodu je až ten podmíněný UPDATE níž.
-    if (!seat) {
-      throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
-    }
-    if (seat.state !== SeatState.Available) {
-      throw new ConflictException(
-        `Seat is not available (state=${seat.state})`,
-      );
-    }
+    const seat = await this.getSeatOrFail(eventSeatId);
 
     // Slow-work MIMO jakýkoli zámek/transakci. findOne své spojení už vrátil,
     // podmíněný UPDATE si vezme nové až potom → během této práce nedržíme
@@ -121,14 +124,8 @@ export class InventoryService {
    */
   async holdPessimistic(eventSeatId: string): Promise<EventSeat> {
     return this.dataSource.transaction(async (manager) => {
-      const seat = await manager.findOne(EventSeat, {
-        where: { id: eventSeatId },
-        lock: { mode: 'pessimistic_write' }, // → SELECT ... FOR UPDATE
-      });
+      const seat = await this.getSeatOrFail(eventSeatId);
 
-      if (!seat) {
-        throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
-      }
       // Re-check POD zámkem: než jsme se dostali na řadu, mohl vítěz stav
       // změnit. Teď ho ale držíme my, takže mezi checkem a zápisem nikdo
       // nezasáhne — žádné TOCTOU okno.
@@ -151,14 +148,7 @@ export class InventoryService {
   }
 
   async release(eventSeatId: string): Promise<EventSeat> {
-    const seat = await this.eventSeats.findOne({
-      where: {
-        id: eventSeatId, },
-    });
-
-    if (!seat) {
-      throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
-    }
+    const seat = await this.getSeatOrFail(eventSeatId);
 
     const result = await this.eventSeats
         .createQueryBuilder()
@@ -205,6 +195,12 @@ export class InventoryService {
     }
     seat.state = SeatState.Booked;
     seat.version += 1;
+    return seat;
+  }
+
+  private async getSeatOrFail(id: string): Promise<EventSeat> {
+    const seat = await this.eventSeats.findOne({ where: { id } });
+    if (!seat) throw new NotFoundException(`EventSeat ${id} not found`);
     return seat;
   }
 }
