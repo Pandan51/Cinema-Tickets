@@ -3,8 +3,10 @@ import {InjectDataSource, InjectRepository} from '@nestjs/typeorm';
 import {DataSource, Repository} from 'typeorm';
 import {EventSeat, SeatState} from '../catalog/entities/event-seat.entity';
 import Redis from 'ioredis';
-import {REDIS_CLIENT} from "../redis/redis.constants";
-import {CollectionFactory} from "@nestjs/cli/lib/schematics";
+import {REDIS_CLIENT, REDIS_TTL} from "../redis/redis.constants";
+import {ConfigService} from "@nestjs/config";
+import {response} from "express";
+
 
 @Injectable()
 export class InventoryService {
@@ -13,7 +15,7 @@ export class InventoryService {
     private readonly eventSeats: Repository<EventSeat>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
-    @In
+    private readonly configService: ConfigService,
     @Inject(REDIS_CLIENT)
     private readonly redis: Redis,
   ) {}
@@ -43,18 +45,16 @@ export class InventoryService {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
   //TODO: Change later to hold
-  async redisHold(eventSeatId: string, holderId: string): Promise<{held: boolean, holderId: string} | NotFoundException | ConflictException> {
+  async redisHold(eventSeatId: string, holderId: string): Promise<{held: boolean, holderId: string}> {
     const seat = await this.getSeatOrFail(eventSeatId);
 
     if(seat.state !== SeatState.Available)
     {
-      throw new NotFoundException(`EventSeat ${eventSeatId} is not available.`);
+      throw new ConflictException(`EventSeat ${eventSeatId} is not available.`);
     }
 
-    const seatHolderId = "holderID";
-    const ms = Number(process.env.HOLD_WORK_MS ?? 0);
-    const ttl = Number(process.env.HOLD_WORK_TTL ?? 0);
-    const ok = await this.redis.set(eventSeatId, holderId, "PX", , "NX");
+    const ttl = this.configService.getOrThrow<number>(REDIS_TTL);
+    const ok = await this.redis.set(`hold:${eventSeatId}`, holderId, "PX", ttl , "NX");
 
     if (!ok) throw new ConflictException('Seat is already held');
     return { held: true, holderId };
@@ -147,37 +147,32 @@ export class InventoryService {
     });
   }
 
-  async release(eventSeatId: string): Promise<EventSeat> {
-    const seat = await this.getSeatOrFail(eventSeatId);
+  async release(eventSeatId: string, holderId: string): Promise<true> {
+    const response = await this.releaseHold(eventSeatId, holderId);
 
-    const result = await this.eventSeats
-        .createQueryBuilder()
-        .update(EventSeat)
-        .set({ state: SeatState.Available })
-        .where('id = :id', { id: eventSeatId })
-        .andWhere('state = :state', { state: SeatState.Held })
-        .andWhere('version = :version', { version: seat.version })
-        .execute();
+    if(response === 0)
+      throw new ConflictException("Hold is not yours or has already been released.");
 
-
-    if (result.affected === 0) {
-      throw new ConflictException('Seat is not held');
-    }
-
-    seat.state = SeatState.Available;
-    seat.version += 1;
-    return seat;
+    return true;
   }
 
-  async book(eventSeatId: string): Promise<EventSeat> {
+  async book(eventSeatId: string, holderId: string): Promise<{ booked: true }> {
     const seat = await this.eventSeats.findOne({
       where: {
         id: eventSeatId,
       }
     });
 
+    const key = `hold:${eventSeatId}`;
     if (!seat) {
-      throw new NotFoundException(`EventSeat ${eventSeatId} not found`);
+      throw new NotFoundException(`EventSeat: ${key} not found`);
+    }
+
+    const owner = await this.redis.get(key);
+
+    if(owner !== holderId)
+    {
+      throw new ConflictException(`Hold does not belong to user.`);
     }
 
     const result = await this.eventSeats
@@ -185,22 +180,34 @@ export class InventoryService {
         .update(EventSeat)
         .set({ state: SeatState.Booked })
         .where('id = :id', { id: eventSeatId })
-        .andWhere('state = :state', { state: SeatState.Held })
-        .andWhere('version = :version', { version: seat.version })
+        .andWhere('state = :state', { state: SeatState.Available })
         .execute();
 
-
     if (result.affected === 0) {
-      throw new ConflictException('Seat is not held.');
+      throw new ConflictException('Seat is already booked by someone else.');
     }
-    seat.state = SeatState.Booked;
-    seat.version += 1;
-    return seat;
+
+    await this.releaseHold(eventSeatId, holderId);
+
+    return { booked: true };
   }
 
   private async getSeatOrFail(id: string): Promise<EventSeat> {
     const seat = await this.eventSeats.findOne({ where: { id } });
     if (!seat) throw new NotFoundException(`EventSeat ${id} not found`);
     return seat;
+  }
+
+  private async releaseHold(eventSeatId: string, holderId: string): Promise<number>
+  {
+    const script = `if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('del', KEYS[1])
+else
+  return 0
+end`;
+
+    const response: number = (await this.redis.eval(script, 1, `hold:${eventSeatId}`, holderId)) as number;
+
+    return response;
   }
 }
