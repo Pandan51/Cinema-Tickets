@@ -15,6 +15,7 @@
     "seed": "ts-node src/database/seed.ts",
     "repro:race": "ts-node scripts/repro-race.ts",
     "repro:book": "ts-node scripts/repro-book.ts",
+    "repro:hold-redis": "ts-node scripts/repro-hold-redis.ts",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
