@@ -1,7 +1,7 @@
 /**
  * Repro zátěžový test pro race condition na holdu sedadla.
  *
- * Cíl: DOKÁZAT, že naivní `InventoryService.hold()` (přes `update()` bez
+ * Cíl: DOKÁZAT, že naivní `InventoryService.holdOptimistic()` (přes `update()` bez
  * guardu) pustí víc než jeden souběžný request na TÉŽE sedadlo. Očekávaný
  * (rozbitý) výsledek: úspěchů > 1 → dvojitá rezervace.
  *
@@ -45,7 +45,7 @@ const probeSeatIds = (process.env.PROBE_SEAT_IDS ?? '')
 
 // Strategie → koncovka endpointu. Kontrakt (POST, 201/409) je stejný.
 const endpointByStrategy: Record<string, string> = {
-  optimistic: 'hold',
+  optimistic: 'hold-optimistic',
   pessimistic: 'hold-pessimistic',
 };
 

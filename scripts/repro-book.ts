@@ -54,12 +54,12 @@ interface Attempt {
   ms: number; // doba trvání requestu v milisekundách
 }
 
-// Hold přes Redis: POST .../hold-redis, vlastníka neseme v x-holder-id.
+// Hold přes Redis: POST .../hold, vlastníka neseme v x-holder-id.
 async function acquireHold(targetSeatId: string): Promise<Attempt> {
   const start = performance.now();
   try {
     const res = await fetch(
-      `${baseUrl}/inventory/event-seats/${targetSeatId}/hold-redis`,
+      `${baseUrl}/inventory/event-seats/${targetSeatId}/hold`,
       { method: 'POST', headers: { 'x-holder-id': holderId } },
     );
     const body = await res.text();
@@ -140,7 +140,7 @@ async function main(): Promise<void> {
 
   // Krok 1: zaháčkovat sedadlo. Bez platného holdu by všechny booky spadly na
   // ownership checku (409) a netestovali bychom vůbec ten UPDATE guard.
-  console.log('🔒 Zakládám hold (POST .../hold-redis)…');
+  console.log('🔒 Zakládám hold (POST .../hold)…');
   const hold = await acquireHold(seatId!);
   if (hold.status !== 201) {
     console.error(

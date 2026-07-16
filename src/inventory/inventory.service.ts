@@ -5,7 +5,6 @@ import {EventSeat, SeatState} from '../catalog/entities/event-seat.entity';
 import Redis from 'ioredis';
 import {REDIS_CLIENT, REDIS_TTL} from "../redis/redis.constants";
 import {ConfigService} from "@nestjs/config";
-import {response} from "express";
 
 
 @Injectable()
@@ -44,8 +43,9 @@ export class InventoryService {
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
-  //TODO: Change later to hold
-  async redisHold(eventSeatId: string, holderId: string): Promise<{held: boolean, holderId: string}> {
+
+
+  async hold(eventSeatId: string, holderId: string): Promise<{held: boolean, holderId: string}> {
     const seat = await this.getSeatOrFail(eventSeatId);
 
     if(seat.state !== SeatState.Available)
@@ -75,7 +75,7 @@ export class InventoryService {
    *  - affected === 0          → SOUBĚŽNÝ request byl o chlup rychlejší:
    *    posunul version, takže naše `WHERE version = N` nesedí na žádný řádek.
    */
-  async hold(eventSeatId: string): Promise<EventSeat> {
+  async holdOptimistic(eventSeatId: string): Promise<EventSeat> {
     const seat = await this.getSeatOrFail(eventSeatId);
 
     // Slow-work MIMO jakýkoli zámek/transakci. findOne své spojení už vrátil,
@@ -111,7 +111,7 @@ export class InventoryService {
   /**
    * Hold sedadla s PESSIMISTIC LOCKING (SELECT ... FOR UPDATE).
    *
-   * Opačný přístup než hold(): místo "zapiš a zjisti prohru" si řádek PŘEDEM
+   * Opačný přístup než holdOptimistic(): místo "zapiš a zjisti prohru" si řádek PŘEDEM
    * zamkneme, takže se žádný souboj o zápis nekoná — v jednu chvíli s řádkem
    * pracuje jen jedna transakce, ostatní BLOKUJÍ ve frontě, dokud necommitneme.
    *
@@ -119,7 +119,7 @@ export class InventoryService {
    * Mimo transakci by TypeORM hodil PessimisticLockTransactionRequiredError.
    *
    * Všimni si: uvnitř zámku stačí prosté save() (které samo o sobě race
-   * neuhlídá — viz hold()). Tady je bezpečné, protože exkluzivitu garantuje
+   * neuhlídá — viz holdOptimistic()). Tady je bezpečné, protože exkluzivitu garantuje
    * zámek, ne verze. To je jádro rozdílu obou strategií.
    */
   async holdPessimistic(eventSeatId: string): Promise<EventSeat> {
@@ -155,6 +155,7 @@ export class InventoryService {
 
     return true;
   }
+
 
   async book(eventSeatId: string, holderId: string): Promise<{ booked: true }> {
     const seat = await this.eventSeats.findOne({
