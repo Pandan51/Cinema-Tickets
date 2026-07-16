@@ -45,51 +45,7 @@ Drž se pořadí. Neposkakuj dopředu, dokud předchozí fáze nefunguje a není
 4. **gRPC** — vydělit Inventory do samostatné služby, propojit přes `.proto`.
 5. **Broker + Saga + Outbox** — platba a notifikace asynchronně.
 
-## Aktuální stav (poslední session: 2026-07-16)
-
-**Fáze 1 i Fáze 2 HOTOVÉ.** Hold lifecycle běží na Redisu, book/release ověřené
-zátěžovými testy. Sedadlo má stav/verzi na `EventSeat` (Seat×Event).
-
-**Fáze 2 (Redis holds) — produkční cesta:**
-- **`hold`** (`POST .../hold`, service `hold()`) — Redis `SET key holderId NX PX ttl`.
-  `NX` pustí právě jeden hold; `held` žije **jen v Redisu**, PG zůstává `Available`.
-  Dokázáno: `npm run repro:hold-redis` → z N holderů urve 1, zbytek čistá 409.
-- **`book`** (`PATCH .../book`) — ověří vlastníka Redis holdu → guarded UPDATE
-  `Available→Booked` (guard drží invariant „přesně jeden") → compare-and-delete
-  cleanup (sdílený Lua `releaseHold` s `release`). PG booking je autorita, ne
-  expirace holdu. Dokázáno: `npm run repro:book` → 1× 200, zbytek čistá 409.
-- **`release`** (`PATCH .../release`) — owner-checked Redis DEL přes Lua
-  `if GET==holder then DEL` (PG nesahá). `holderId` zatím přes `x-holder-id` header.
-
-**Fáze 1 (locking strategie) — ponechané jako srovnávací artefakty:**
-- **`hold-optimistic`** (`POST .../hold-optimistic`, `holdOptimistic()`) — conditional
-  UPDATE guardovaný na `version` + kontrola `affected` → čistá 409.
-- **`hold-pessimistic`** (`POST .../hold-pessimistic`, `holdPessimistic()`) — transakce
-  + `SELECT ... FOR UPDATE`.
-- Porovnání pouští `npm run repro:race -- <id> <conc> optimistic|pessimistic`,
-  slow-work knoby `HOLD_WORK_MS` / `HOLD_WORK_SEAT_ID` / `PROBE_SEAT_IDS`.
-- **deterministický seed** — `seed.ts` přiřazuje stálá UUIDv5 id (hot seat A1 + probes přežijí re-seed).
-
-**Dev/test loop (`npm run reset`):** opakovatelný běh je `reset → seed → repro:*`.
-`reset.ts` vytruncatuje Postgres **a** flushne Redis. PROČ to musí čistit obojí:
-`seed` resetuje jen PG, ale Redis hold žije s TTL a **přežije re-seed** —
-deterministická id znamenají stejný klíč `hold:<id>`, takže druhý test v řadě
-padá na „nikdo neurval hold", dokud Redis neuklidíš.
-
-Důležité zjištění: TypeORM `save()` v tomto projektu **NEvynucuje** optimistic
-lock sám (verzi jen inkrementuje, WHERE je jen podle id, `affected` nekontroluje)
-→ proto ruční conditional UPDATE.
-
-**Výsledek slow-work experimentu (pointa):** oba přístupy vyberou přesně 1 vítěze
-/ 19× čistá 409. Rozdíl je v latenci **probe requestů na jiná sedadla**: optimistic
-~49 ms (rychlé), pessimistic ~380 ms (ucpané). Příčina je **vyčerpaný connection
-pool (default 10), NE řádkový zámek** — pessimistic drží DB spojení po celou dobu
-čekání na zámek + pomalé práce, takže pár pomalých holdů vysaje pool a i nesouvisející
-requesty nedostanou spojení. Optimistic dělá pomalou práci mimo spojení/transakci →
-pool zůstává volný. Tohle je konkrétní motivace přesunout dlouhé holdy do Redisu.
-
-**Kde navázat:** **Fáze 3 — GraphQL gateway nad Catalogem.** (Volitelně dřív:
-dotáhnout ownership přes JWT místo `x-holder-id` headeru.)
+@docs/project-state.md
 
 ## Klíčové problémy, které řešíme (a nesmíme obejít)
 
@@ -113,30 +69,4 @@ dotáhnout ownership přes JWT místo `x-holder-id` headeru.)
 - Když narazíš na rozhodnutí s trade-offem (locking strategie, broker volba, choreografie vs orchestrace Sagy), zastav se a nabídni možnosti místo tichého rozhodnutí za mě.
 - Commity drž atomické a s popisnou zprávou.
 
-## Konvence
-
-- Jazyk kódu a identifikátorů: angličtina. Komentáře a commit messages klidně anglicky.
-- Env proměnné přes `.env` + validace (`@nestjs/config` s Joi/zod schématem).
-- Nikdy necommitovat secrets.
-
-### Commit konvence (Conventional Commits)
-
-Tvar:
-
-```
-<typ>(<scope>): <předmět>        ← ≤ ~50 znaků, rozkazovací způsob, malé písmeno, bez tečky
-                                  ← prázdný řádek (když je body)
-<body: PROČ + kontext, ~72/řádek> ← jen u netriviálních změn
-                                  ← prázdný řádek
-<footer: BREAKING CHANGE:, #123>  ← volitelné
-```
-
-- **typy:** `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `ci`, `build`, `style`.
-- **scope:** oblast (`inventory`, `redis`, `config`) — nepovinný.
-- **rozkazovací způsob:** `add`, ne `added`/`adds`. Test: „This commit will \_\_\_".
-- **předmět a diff říkají CO; body říká PROČ.** Do body: rationale, trade-off, důsledky, jak ověřeno. Vynech: převyprávění diffu, samozřejmosti, „myslím/asi".
-- **atomicita:** jedno logické „proč" na commit. Slovo „a"/„also"/„updated X, added Y" v předmětu = signál, že to mají být dva commity.
-
-**Jak mě u commitů vést:** commit píše autor. Nedávej mi hotovou commit message —
-místo toho mě **vyzkoušej na struktuře** (typ? scope? rozkazovací? patří sem body?
-je to atomické?) a nech mě ji napsat. Výjimka: přímo si o návrh řeknu.
+@docs/conventions.md
