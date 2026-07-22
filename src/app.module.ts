@@ -6,20 +6,19 @@ import { AppService } from './app.service';
 import { CatalogModule } from './catalog/catalog.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { Env, validateEnv } from './config/env.validation';
-import { RedisModule } from "./redis/redis.module";
-import { GraphQLModule } from "@nestjs/graphql";
-import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo"
-
-
+import { RedisModule } from './redis/redis.module';
+import { GraphQLModule } from '@nestjs/graphql';
+import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 
 @Module({
   imports: [
-      GraphQLModule.forRoot<ApolloDriverConfig>({
-        driver: ApolloDriver,
-        autoSchemaFile: "src/graphql/schema.graphql",
-        graphiql: true,
-          }),
+    GraphQLModule.forRoot<ApolloDriverConfig>({
+      driver: ApolloDriver,
+      autoSchemaFile: 'src/graphql/schema.graphql',
+      graphiql: true,
+    }),
     ConfigModule.forRoot({
+      // Global znamená, že je dostupný všude
       isGlobal: true,
       validate: validateEnv,
     }),

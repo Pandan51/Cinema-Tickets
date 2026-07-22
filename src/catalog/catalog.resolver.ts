@@ -1,14 +1,13 @@
-import { Resolver, Query} from "@nestjs/graphql"
-import {EventModel} from "./models/event.model";
-import {CatalogService} from "./catalog.service";
+import { Resolver, Query } from '@nestjs/graphql';
+import { EventModel } from './models/event.model';
+import { CatalogService } from './catalog.service';
 
-
-@Resolver(()=> EventModel)
+@Resolver(() => EventModel)
 export class CatalogResolver {
-    constructor(private readonly catalogService: CatalogService) {}
+  constructor(private readonly catalogService: CatalogService) {}
 
-    @Query(() => [EventModel])
-    events(): Promise<EventModel[]> {
-        return this.catalogService.findEvents();
-    }
+  @Query(() => [EventModel])
+  events(): Promise<EventModel[]> {
+    return this.catalogService.findEvents();
+  }
 }

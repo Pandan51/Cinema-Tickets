@@ -149,7 +149,9 @@ async function main(): Promise<void> {
   printStatusBreakdown(attempts);
 
   // Který holder urval hold? (vítěz = ten jediný s 201)
-  const winners = attempts.filter((a) => a.status === 201).map((a) => a.holderId);
+  const winners = attempts
+    .filter((a) => a.status === 201)
+    .map((a) => a.holderId);
   if (winners.length) {
     console.log(`\n🏆 Hold urval: ${winners.join(', ')}`);
   }

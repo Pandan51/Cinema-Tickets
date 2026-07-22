@@ -1,11 +1,15 @@
-import {ConflictException, Inject, Injectable, NotFoundException,} from '@nestjs/common';
-import {InjectDataSource, InjectRepository} from '@nestjs/typeorm';
-import {DataSource, Repository} from 'typeorm';
-import {EventSeat, SeatState} from '../catalog/entities/event-seat.entity';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { EventSeat, SeatState } from '../catalog/entities/event-seat.entity';
 import Redis from 'ioredis';
-import {REDIS_CLIENT, REDIS_TTL} from "../redis/redis.constants";
-import {ConfigService} from "@nestjs/config";
-
+import { REDIS_CLIENT, REDIS_TTL } from '../redis/redis.constants';
+import { ConfigService } from '@nestjs/config';
 
 @Injectable()
 export class InventoryService {
@@ -44,22 +48,28 @@ export class InventoryService {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-
-  async hold(eventSeatId: string, holderId: string): Promise<{held: boolean, holderId: string}> {
+  async hold(
+    eventSeatId: string,
+    holderId: string,
+  ): Promise<{ held: boolean; holderId: string }> {
     const seat = await this.getSeatOrFail(eventSeatId);
 
-    if(seat.state !== SeatState.Available)
-    {
+    if (seat.state !== SeatState.Available) {
       throw new ConflictException(`EventSeat ${eventSeatId} is not available.`);
     }
 
     const ttl = this.configService.getOrThrow<number>(REDIS_TTL);
-    const ok = await this.redis.set(`hold:${eventSeatId}`, holderId, "PX", ttl , "NX");
+    const ok = await this.redis.set(
+      `hold:${eventSeatId}`,
+      holderId,
+      'PX',
+      ttl,
+      'NX',
+    );
 
     if (!ok) throw new ConflictException('Seat is already held');
     return { held: true, holderId };
   }
-
 
   /**
    * Hold sedadla s OPTIMISTIC LOCKING guardovaným na `version`.
@@ -150,18 +160,19 @@ export class InventoryService {
   async release(eventSeatId: string, holderId: string): Promise<true> {
     const response = await this.releaseHold(eventSeatId, holderId);
 
-    if(response === 0)
-      throw new ConflictException("Hold is not yours or has already been released.");
+    if (response === 0)
+      throw new ConflictException(
+        'Hold is not yours or has already been released.',
+      );
 
     return true;
   }
-
 
   async book(eventSeatId: string, holderId: string): Promise<{ booked: true }> {
     const seat = await this.eventSeats.findOne({
       where: {
         id: eventSeatId,
-      }
+      },
     });
 
     const key = `hold:${eventSeatId}`;
@@ -171,18 +182,17 @@ export class InventoryService {
 
     const owner = await this.redis.get(key);
 
-    if(owner !== holderId)
-    {
+    if (owner !== holderId) {
       throw new ConflictException(`Hold does not belong to user.`);
     }
 
     const result = await this.eventSeats
-        .createQueryBuilder()
-        .update(EventSeat)
-        .set({ state: SeatState.Booked })
-        .where('id = :id', { id: eventSeatId })
-        .andWhere('state = :state', { state: SeatState.Available })
-        .execute();
+      .createQueryBuilder()
+      .update(EventSeat)
+      .set({ state: SeatState.Booked })
+      .where('id = :id', { id: eventSeatId })
+      .andWhere('state = :state', { state: SeatState.Available })
+      .execute();
 
     if (result.affected === 0) {
       throw new ConflictException('Seat is already booked by someone else.');
@@ -199,15 +209,22 @@ export class InventoryService {
     return seat;
   }
 
-  private async releaseHold(eventSeatId: string, holderId: string): Promise<number>
-  {
+  private async releaseHold(
+    eventSeatId: string,
+    holderId: string,
+  ): Promise<number> {
     const script = `if redis.call('get', KEYS[1]) == ARGV[1] then
   return redis.call('del', KEYS[1])
 else
   return 0
 end`;
 
-    const response: number = (await this.redis.eval(script, 1, `hold:${eventSeatId}`, holderId)) as number;
+    const response: number = (await this.redis.eval(
+      script,
+      1,
+      `hold:${eventSeatId}`,
+      holderId,
+    )) as number;
 
     return response;
   }

@@ -36,7 +36,9 @@ export function validateEnv(config: Record<string, unknown>): Env {
 
   if (!result.success) {
     const details = result.error.issues
-      .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .map(
+        (issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`,
+      )
       .join('\n');
     throw new Error(`❌ Invalid environment variables:\n${details}`);
   }

@@ -63,7 +63,11 @@ async function acquireHold(targetSeatId: string): Promise<Attempt> {
       { method: 'POST', headers: { 'x-holder-id': holderId } },
     );
     const body = await res.text();
-    return { status: res.status, body: body.slice(0, 160), ms: performance.now() - start };
+    return {
+      status: res.status,
+      body: body.slice(0, 160),
+      ms: performance.now() - start,
+    };
   } catch (err) {
     return {
       status: 0,
@@ -83,7 +87,11 @@ async function attemptBook(targetSeatId: string): Promise<Attempt> {
       { method: 'PATCH', headers: { 'x-holder-id': holderId } },
     );
     const body = await res.text();
-    return { status: res.status, body: body.slice(0, 160), ms: performance.now() - start };
+    return {
+      status: res.status,
+      body: body.slice(0, 160),
+      ms: performance.now() - start,
+    };
   } catch (err) {
     return {
       status: 0,

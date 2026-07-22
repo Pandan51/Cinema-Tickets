@@ -1,4 +1,12 @@
-import {BadRequestException, Controller, Param, ParseUUIDPipe, Patch, Post, Headers} from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Headers,
+} from '@nestjs/common';
 import { InventoryService } from './inventory.service';
 
 // Controller jen deleguje na service — žádná doménová logika tady (viz CLAUDE.md).
@@ -9,8 +17,8 @@ export class InventoryController {
   // Creates a hold in redis to reserve a seat for 10 min
   @Post('event-seats/:id/hold')
   hold(
-      @Param('id', ParseUUIDPipe) id: string,
-      @Headers('x-holder-id') holderId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-holder-id') holderId: string,
   ): Promise<{ held: boolean; holderId: string }> {
     if (!holderId) {
       throw new BadRequestException('Missing x-holder-id header');
@@ -33,8 +41,10 @@ export class InventoryController {
   }
 
   @Patch('event-seats/:id/release')
-  release(@Param('id', ParseUUIDPipe) id: string,
-          @Headers('x-holder-id') holderId: string,) {
+  release(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-holder-id') holderId: string,
+  ) {
     if (!holderId) {
       throw new BadRequestException('Missing x-holder-id header');
     }
@@ -42,8 +52,10 @@ export class InventoryController {
   }
 
   @Patch('event-seats/:id/book')
-  book(@Param('id', ParseUUIDPipe) id: string,
-       @Headers('x-holder-id') holderId: string,) {
+  book(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-holder-id') holderId: string,
+  ) {
     if (!holderId) {
       throw new BadRequestException('Missing x-holder-id header');
     }
