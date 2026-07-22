@@ -7,10 +7,18 @@ import { CatalogModule } from './catalog/catalog.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { Env, validateEnv } from './config/env.validation';
 import { RedisModule } from "./redis/redis.module";
+import { GraphQLModule } from "@nestjs/graphql";
+import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo"
+
+
 
 @Module({
   imports: [
-    // isGlobal → ConfigService je k dispozici všude bez opakovaného importu
+      GraphQLModule.forRoot<ApolloDriverConfig>({
+        driver: ApolloDriver,
+        autoSchemaFile: "src/graphql/schema.graphql",
+        graphiql: true,
+          }),
     ConfigModule.forRoot({
       isGlobal: true,
       validate: validateEnv,
