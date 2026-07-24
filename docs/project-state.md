@@ -1,7 +1,12 @@
-## Aktuální stav (poslední session: 2026-07-16)
+## Aktuální stav (poslední session: 2026-07-24)
 
 **Fáze 1 i Fáze 2 HOTOVÉ.** Hold lifecycle běží na Redisu, book/release ověřené
 zátěžovými testy. Sedadlo má stav/verzi na `EventSeat` (Seat×Event).
+
+**Fáze 3 (GraphQL gateway) — ROZPRACOVANÉ.** Apollo driver zapojený, code-first
+generování schématu ověřené. Stojí první query `events` → `EventModel { id, title }`,
+mapování entity→model v `CatalogService.findEvents()` (read model odstíněný od entity).
+Chybí zbytek katalogu z CLAUDE.md: sály, sedadla, časy, ceny + nested resolvery.
 
 **Fáze 2 (Redis holds) — produkční cesta:**
 - **`hold`** (`POST .../hold`, service `hold()`) — Redis `SET key holderId NX PX ttl`.
@@ -18,7 +23,7 @@ zátěžovými testy. Sedadlo má stav/verzi na `EventSeat` (Seat×Event).
 - **`hold-optimistic`** (`POST .../hold-optimistic`, `holdOptimistic()`) — conditional
   UPDATE guardovaný na `version` + kontrola `affected` → čistá 409.
 - **`hold-pessimistic`** (`POST .../hold-pessimistic`, `holdPessimistic()`) — transakce
-  + `SELECT ... FOR UPDATE`.
+  - `SELECT ... FOR UPDATE`.
 - Porovnání pouští `npm run repro:race -- <id> <conc> optimistic|pessimistic`,
   slow-work knoby `HOLD_WORK_MS` / `HOLD_WORK_SEAT_ID` / `PROBE_SEAT_IDS`.
 - **deterministický seed** — `seed.ts` přiřazuje stálá UUIDv5 id (hot seat A1 + probes přežijí re-seed).
@@ -41,5 +46,6 @@ pool (default 10), NE řádkový zámek** — pessimistic drží DB spojení po 
 requesty nedostanou spojení. Optimistic dělá pomalou práci mimo spojení/transakci →
 pool zůstává volný. Tohle je konkrétní motivace přesunout dlouhé holdy do Redisu.
 
-**Kde navázat:** **Fáze 3 — GraphQL gateway nad Catalogem.** (Volitelně dřív:
-dotáhnout ownership přes JWT místo `x-holder-id` headeru.)
+JWT vědomě odloženo, ne zrušeno: řeší ownership holdu (zápisová věc v Inventory),
+ne read gateway. Sedne líp až gateway stojí — auth patří na vstupní bránu, ne
+roztroušeně po interních službách. `x-holder-id` header zatím zůstává.
