@@ -1,4 +1,10 @@
-import { Entity, Column, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Entity,
+  Column,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  JoinColumn,
+} from 'typeorm';
 import { Hall } from './hall.entity';
 
 /** Konkrétní představení v konkrétním čase a sále. */
@@ -14,7 +20,11 @@ export class Event {
   @Column({ type: 'timestamptz' })
   startsAt!: Date;
 
+  @Column()
+  hallId!: string;
+
   // RESTRICT → nedovolí smazat sál, dokud na něj visí eventy
   @ManyToOne(() => Hall, { onDelete: 'RESTRICT', nullable: false })
+  @JoinColumn({ name: 'hallId' })
   hall!: Hall;
 }

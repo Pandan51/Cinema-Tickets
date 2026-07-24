@@ -10,4 +10,6 @@ export class EventModel {
 
   @Field(() => GraphQLISODateTime)
   startsAt: Date;
+
+  hallId: string;
 }
