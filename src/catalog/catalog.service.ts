@@ -12,12 +12,28 @@ export class CatalogService {
   ) {}
 
   async findEvents(): Promise<EventModel[]> {
-    const rows = await this.eventRepository.find();
-    return rows.map((e) => {
+    const events = await this.eventRepository.find();
+    return events.map((e) => {
       const model = new EventModel();
       model.id = e.id;
       model.title = e.title;
+      model.startsAt = e.startsAt;
       return model;
     });
+  }
+
+  async findEventById(id: string): Promise<EventModel | null> {
+    const event = await this.eventRepository.findOne({
+      where: { id: id },
+    });
+
+    if (!event) {
+      return null;
+    }
+    const model = new EventModel();
+    model.id = event.id;
+    model.title = event.title;
+    model.startsAt = event.startsAt;
+    return model;
   }
 }

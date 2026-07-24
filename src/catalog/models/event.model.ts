@@ -1,4 +1,4 @@
-import { Field, ID, ObjectType } from '@nestjs/graphql';
+import { Field, GraphQLISODateTime, ID, ObjectType } from '@nestjs/graphql';
 
 @ObjectType()
 export class EventModel {
@@ -7,4 +7,7 @@ export class EventModel {
 
   @Field()
   title: string;
+
+  @Field(() => GraphQLISODateTime)
+  startsAt: Date;
 }
