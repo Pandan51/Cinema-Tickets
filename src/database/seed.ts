@@ -7,6 +7,15 @@ import { Hall } from '../catalog/entities/hall.entity';
 import { Seat } from '../catalog/entities/seat.entity';
 import { Event } from '../catalog/entities/event.entity';
 import { EventSeat, SeatState } from '../catalog/entities/event-seat.entity';
+import { z } from 'zod';
+import { parseArgs } from 'node:util';
+
+const SeedArgs = z.object({
+  halls: z.coerce.number().int().positive().default(3),
+  events: z.coerce.number().int().positive().default(6),
+});
+
+type SeedArgs = z.infer<typeof SeedArgs>;
 
 /**
  * Deterministické UUID (styl v5) z lidsky čitelného jména. Stejné jméno →
@@ -37,14 +46,53 @@ function stableUuid(name: string): string {
 }
 
 /**
+ * Rozložení sálu podle jeho pořadí — kolik řad a kolik sedadel v řadě.
+ *
+ * PROČ index 0 zvlášť: Kino 1 musí zůstat 5×10, protože v něm žije hot seat A1
+ * a probe sedadla B1/C1/D1. Na jejich id stojí zátěžové skripty Fáze 1 a 2 —
+ * kdyby se sál zmenšil, probes na indexech 10/20/30 přestanou existovat.
+ *
+ * PROČ jsou ostatní sály JINAK velké (a ne jen menší): až přibude nested
+ * `HallModel.seats` (krok 2b), bude DataLoader vracet sedadla po skupinách a
+ * rozřazovat je zpět k rodičům. Různě velké skupiny (50/10/10) prozradí špatné
+ * rozřazení okamžitě; při stejné velikosti by prohozené pořadí nebylo poznat.
+ */
+function layoutFor(hallIndex: number): { rows: string[]; perRow: number } {
+  return hallIndex === 0
+    ? { rows: ['A', 'B', 'C', 'D', 'E'], perRow: 10 }
+    : { rows: ['A', 'B'], perRow: 5 };
+}
+
+function parseSeedArgs(): SeedArgs {
+  const { values } = parseArgs({
+    options: {
+      halls: { type: 'string' },
+      events: { type: 'string' },
+    },
+  });
+
+  const parsed = SeedArgs.safeParse(values); // values = { halls: '3', events: '6' }
+  if (!parsed.success) {
+    console.error('❌ Neplatné argumenty seedu:');
+    console.error(z.prettifyError(parsed.error));
+    console.error('   Použití: npm run seed -- --halls <n> --events <n>');
+    process.exit(1);
+  }
+  return parsed.data;
+}
+
+/**
  * Seeder. Nest nemá `artisan db:seed`, takže si nabootujeme "application
  * context" — DI kontejner + TypeORM připojení, ale BEZ HTTP serveru
  * (createApplicationContext místo NestFactory.create). Pak si vytáhneme
  * DataSource a naplníme data v jedné transakci.
  *
- * Spuštění:  npm run seed
+ * Spuštění:  npm run seed -- --halls [hallCount] --events [eventCount]
+ *
  */
 async function seed(): Promise<void> {
+  const { halls: hallCount, events: eventCount } = parseSeedArgs();
+
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ['error', 'warn'],
   });
@@ -58,61 +106,91 @@ async function seed(): Promise<void> {
       'TRUNCATE TABLE event_seat, event, seat, hall RESTART IDENTITY CASCADE',
     );
 
-    // 1) Sál
-    const hall = await manager.getRepository(Hall).save(
-      manager.getRepository(Hall).create({
-        id: stableUuid('hall:Kino 1'),
-        name: 'Kino 1',
-      }),
-    );
+    // 1) Sály. Jméno „Kino 1" zůstává na indexu 0 → jeho stableUuid se nemění,
+    //    takže dnešní id sálu i jeho sedadel přežijí tuhle změnu.
 
-    // 2) Sedadla: řady A–E, 1–10 → 50 fyzických sedadel
-    const rowLabels = ['A', 'B', 'C', 'D', 'E'];
-    const seatsPerRow = 10;
-    const seats = rowLabels.flatMap((rowLabel) =>
-      Array.from({ length: seatsPerRow }, (_, i) =>
-        manager.getRepository(Seat).create({
-          id: stableUuid(`seat:Kino 1:${rowLabel}${i + 1}`),
-          hall,
-          rowLabel,
-          number: i + 1,
+    const halls = await manager.getRepository(Hall).save(
+      Array.from({ length: hallCount }, (_, i) =>
+        manager.getRepository(Hall).create({
+          id: stableUuid(`hall:Kino ${i + 1}`),
+          name: `Kino ${i + 1}`,
         }),
       ),
     );
-    await manager.getRepository(Seat).save(seats);
 
-    // 3) Event v tomto sále
-    const event = await manager.getRepository(Event).save(
-      manager.getRepository(Event).create({
-        id: stableUuid('event:Duna 3:2026-08-01T19:00:00Z'),
-        title: 'Premiéra: Duna 3',
+    // 2) Sedadla per sál. Držíme je rozdělené podle sálu (ne jedno ploché pole),
+    //    protože event materializuje EventSeaty jen ze sedadel SVÉHO sálu.
+    //    Jméno sálu musí být v stableUuid — jinak by A1 v Kině 1 a A1 v Kině 2
+    //    dostala stejné id a kolidovala na PK.
+    const seatsByHall: Seat[][] = halls.map((hall, hallIndex) => {
+      const { rows, perRow } = layoutFor(hallIndex);
+      return rows.flatMap((rowLabel) =>
+        Array.from({ length: perRow }, (_, n) =>
+          manager.getRepository(Seat).create({
+            id: stableUuid(`seat:${hall.name}:${rowLabel}${n + 1}`),
+            hall,
+            rowLabel,
+            number: n + 1,
+          }),
+        ),
+      );
+    });
+    await manager.getRepository(Seat).save(seatsByHall.flat());
+
+    // 3) Eventy. Event 0 je Duna v Kině 1 a jeho seed jméno se NESMÍ měnit —
+    //    od jeho id se odvozují id EventSeatů, na kterých stojí hot seat a
+    //    probes pro repro skripty Fáze 1 a 2. Zbytek se rozdá po sálech
+    //    round-robin, takže při events > halls se sály opakují (o to jde:
+    //    opakovaný sál odhalí v query logu chybějící cache, ne jen N+1).
+    const eventArr: Event[] = [];
+    const event = manager.getRepository(Event).create({
+      id: stableUuid('event:Duna 3:2026-08-01T19:00:00Z'),
+      title: 'Premiéra: Duna 3',
+      startsAt: new Date('2026-08-01T19:00:00Z'),
+      hall: halls[0],
+    });
+    eventArr.push(event);
+
+    for (let i = 1; i < eventCount; i++) {
+      const event = manager.getRepository(Event).create({
+        id: stableUuid(`event:film ${i + 1}`),
+        title: `Premiéra: Untitled film ${i + 1}`,
         startsAt: new Date('2026-08-01T19:00:00Z'),
-        hall,
-      }),
-    );
+        hall: halls[i % hallCount],
+      });
+      eventArr.push(event);
+    }
+    await manager.save(eventArr);
 
     // 4) Materializace EventSeat — pro každé sedadlo řádek stavu (available).
     //    Tohle je ten join Seat×Event, na kterém pak řešíme race condition.
-    const eventSeats = seats.map((seat) =>
-      manager.getRepository(EventSeat).create({
-        id: stableUuid(`eventseat:${event.id}:${seat.id}`),
-        event,
-        seat,
-        state: SeatState.Available,
-      }),
-    );
-    await manager.getRepository(EventSeat).save(eventSeats);
+    //    Bereme sedadla SÁLU TOHOTO EVENTU, ne všechna existující.
+    const eventSeatsByEvent: EventSeat[][] = [];
+    for (let i = 0; i < eventCount; i++) {
+      const ev = eventArr[i];
+      const rows = seatsByHall[i % hallCount].map((seat) =>
+        manager.getRepository(EventSeat).create({
+          id: stableUuid(`eventseat:${ev.id}:${seat.id}`),
+          event: ev,
+          seat: seat,
+          state: SeatState.Available,
+        }),
+      );
+      await manager.getRepository(EventSeat).save(rows);
+      eventSeatsByEvent.push(rows);
+    }
 
-    // Vytiskneme "horké" sedadlo A1 pro pozdější zátěžový test.
-    const hotSeat = eventSeats[0];
-    // A "probe" sedadla na jiných řadách (B1, C1, D1) pro slow-work experiment:
-    // měří se latence requestů na JINÁ sedadla během zátěže na hot seatu.
-    // Řady mají po 10 sedadlech → B1=index 10, C1=20, D1=30.
-    const probeSeats = [eventSeats[10], eventSeats[20], eventSeats[30]];
+    // Hot seat a probes patří EVENTU 0 (Kino 1, 50 sedadel A1…E10).
+    const hot = eventSeatsByEvent[0];
+    const hotSeat = hot[0];
+    const probeSeats = [hot[10], hot[20], hot[30]];
     console.log('✅ Seed hotovo');
-    console.log(`   Hall:  ${hall.id} (${hall.name})`);
-    console.log(`   Event: ${event.id} (${event.title})`);
-    console.log(`   EventSeats: ${eventSeats.length}`);
+    console.log(
+      `   Halls: ${halls.map((h, i) => `${h.name} (${seatsByHall[i].length} sedadel)`).join(', ')}`,
+    );
+    console.log(`   Events: ${eventArr.length}`);
+    console.log(`   Event 0: ${event.id} (${event.title})`);
+    console.log(`   EventSeats: ${eventSeatsByEvent.flat().length}`);
     console.log(
       `   👉 Hot seat A1 (EventSeat id pro load test): ${hotSeat.id}`,
     );

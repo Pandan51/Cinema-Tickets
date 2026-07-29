@@ -39,6 +39,7 @@ import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
         // Pohodlné pro učení, ale v produkci NEBEZPEČNÉ (může dropnout sloupce)
         // → později přejdeme na migrace.
         synchronize: config.get('NODE_ENV') !== 'production',
+        logging: true,
       }),
     }),
     CatalogModule,

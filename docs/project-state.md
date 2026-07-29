@@ -4,9 +4,28 @@
 zátěžovými testy. Sedadlo má stav/verzi na `EventSeat` (Seat×Event).
 
 **Fáze 3 (GraphQL gateway) — ROZPRACOVANÉ.** Apollo driver zapojený, code-first
-generování schématu ověřené. Stojí první query `events` → `EventModel { id, title }`,
-mapování entity→model v `CatalogService.findEvents()` (read model odstíněný od entity).
-Chybí zbytek katalogu z CLAUDE.md: sály, sedadla, časy, ceny + nested resolvery.
+generování schématu ověřené. Read modely odstíněné od entit (mapování v
+`CatalogService`). Rozsah vědomě jen **statický katalog** — availability (`held`/
+`booked`) je Inventory autorita a přijde až s gRPC (Fáze 4), viz rozhodnutí níž.
+
+Hotové kroky:
+
+- **Krok 1** — `events` + `event(id)` query, `EventModel { id, title, startsAt }`.
+  `startsAt` přes scalar `GraphQLISODateTime`. `event(id)` vrací `null` (ne 404) na
+  neexistující id; arg typovaný jako `ID`.
+- **Krok 2a (rozpracované)** — `HallModel`, nested `EventModel.hall` přes
+  `@ResolveField('hall')`. Záměrně **lazy field resolution, ne eager join**:
+  `Event` entita má explicitní scalar `hallId` (vedle `@ManyToOne`+`@JoinColumn`),
+  `EventModel` nese `hallId` jako plain prop (ne `@Field`), resolver bere
+  `@Parent().hallId` → `CatalogService.findHallById()`. `TypeOrmModule.forFeature`
+  doplněn o `Hall`.
+
+**KDE NAVÁZAT:** Krok 2a funguje, ale záměrně produkuje **N+1** (`events { hall }` →
+1 dotaz na eventy + 1 na hall per event). Změřit v query logu, pak **Krok 3 —
+DataLoader** (batch hall lookupů do jednoho `WHERE id IN (...)`, per-request scope).
+Pak **Krok 2b** — `SeatModel` + `HallModel.seats` přes `@ResolveField` (N+1 se
+zanoří o úroveň hloubš). `SeatModel` už existuje, není zapojený. Ceny zatím
+nemodelované (žádné pole na entitě) — samostatné rozhodnutí (per-event vs per-tier).
 
 **Fáze 2 (Redis holds) — produkční cesta:**
 - **`hold`** (`POST .../hold`, service `hold()`) — Redis `SET key holderId NX PX ttl`.
