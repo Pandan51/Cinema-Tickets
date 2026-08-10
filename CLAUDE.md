@@ -10,7 +10,7 @@ Rezervační systém na lístky (kina, koncerty, obecné eventy se sedadly). Toh
 
 - Píše to jeden člověk, student. Mám zkušenost s NestJS, TypeScriptem, PostgreSQL, JWT auth, REST API, Node.js. Docker umím rozjet.
 - Vysvětluj **proč**, ne jen **jak**. U netriviálních rozhodnutí uveď alternativu a trade-off.
-- Nepiš mi hotová velká řešení bez kontextu — veď mě spíš přírůstkově, ať tomu rozumím.
+- **Kód píšeš ty**, já ho čtu a ptám se. Hodnota je v tom, že rozumím *proč* — ne v tom, že to odťukám.
 
 ## Technologický stack
 
@@ -64,9 +64,16 @@ Drž se pořadí. Neposkakuj dopředu, dokud předchozí fáze nefunguje a není
 
 ## Jak se mnou pracovat v konzoli
 
-- Než něco přepíšeš, řekni co a proč.
-- Preferuj malé ověřitelné kroky před velkými dávkami kódu.
-- Když narazíš na rozhodnutí s trade-offem (locking strategie, broker volba, choreografie vs orchestrace Sagy), zastav se a nabídni možnosti místo tichého rozhodnutí za mě.
+Nastaveno 2026-08-04. Předchozí režim (kód píšu já, testy pouštím já, u commitů mě
+zkoušíš na struktuře) byl korektní, ale ubral projektu tempo i chuť. Tohle je nová
+dělba práce — drž se jí, dokud neřeknu jinak.
+
+- **Kód píšeš ty.** Uděláš celý pojmenovaný krok a pak ho ohlásíš — neptej se na svolení mezi mikrokroky. Než přepíšeš něco existujícího, řekni co a proč.
+- **Po dodání kódu krátce vysvětli proč** — pár řádků, ne esej: proč tenhle vzor, co by se rozbilo jinak. Tohle je hlavní důvod, proč projekt existuje.
+- **Zátěžové testy a repro skripty pouštíš ty** a ukážeš skutečný výstup. Když si budu chtít něco odměřit sám, řeknu si.
+- U rozhodnutí s trade-offem (locking strategie, volba brokeru, choreografie vs orchestrace Sagy, tvar API) **se zastav a nabídni možnosti** — tiché rozhodnutí za mě ne.
+- **Drž pořadí fází** (sekce výš). Neposkakuj dopředu.
+- `docs/project-state.md` udržuj **krátce**: kde navázat + architektonická a API rozhodnutí a jejich proč. Ne převyprávění každého kroku.
 - Commity drž atomické a s popisnou zprávou.
 
 @docs/conventions.md

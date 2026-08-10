@@ -22,6 +22,8 @@ Tvar:
 - **předmět a diff říkají CO; body říká PROČ.** Do body: rationale, trade-off, důsledky, jak ověřeno. Vynech: převyprávění diffu, samozřejmosti, „myslím/asi".
 - **atomicita:** jedno logické „proč" na commit. Slovo „a"/„also"/„updated X, added Y" v předmětu = signál, že to mají být dva commity.
 
-**Jak mě u commitů vést:** commit píše autor. Nedávej mi hotovou commit message —
-místo toho mě **vyzkoušej na struktuře** (typ? scope? rozkazovací? patří sem body?
-je to atomické?) a nech mě ji napsat. Výjimka: přímo si o návrh řeknu.
+**Jak mě u commitů vést (od 2026-08-04):** message **píšeš ty, hotovou** — žádný
+kvíz na strukturu, žádná místa k doplnění. Konvence výš platí dál, ale je to tvoje
+práce, ne moje cvičení. Na konci hotového kusu práce dodej příkaz ke spuštění
+(`! git commit -m "..."`), body pod ním, když ho změna zaslouží. Spouštím ho já.
+Když řeknu „commitni", uděláš to sám.
