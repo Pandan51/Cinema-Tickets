@@ -62,18 +62,43 @@ Drž se pořadí. Neposkakuj dopředu, dokud předchozí fáze nefunguje a není
 - U práce se sedadly existuje zátěžový test: N souběžných requestů na 1 sedadlo → uspěje právě jeden, ostatní dostanou čistou chybu (ne 500, ne deadlock).
 - Kód drží NestJS konvence (moduly, services, providers, DI), žádná logika napřímo v controllerech.
 
-## Jak se mnou pracovat v konzoli
+## Jak se mnou pracovat v konzoli (Working agreement)
 
-Nastaveno 2026-08-04. Předchozí režim (kód píšu já, testy pouštím já, u commitů mě
-zkoušíš na struktuře) byl korektní, ale ubral projektu tempo i chuť. Tohle je nová
-dělba práce — drž se jí, dokud neřeknu jinak.
+Nastaveno 2026-08-12. Nahrazuje předchozí režimy (2026-08-04 „kód píšeš ty a
+uděláš celý krok naráz" byl na pochopení moc rychlý; ještě starší „kvíz u commitů"
+zase brzdil). Tohle je aktuální dělba práce — drž se jí, dokud neřeknu jinak.
 
-- **Kód píšeš ty.** Uděláš celý pojmenovaný krok a pak ho ohlásíš — neptej se na svolení mezi mikrokroky. Než přepíšeš něco existujícího, řekni co a proč.
-- **Po dodání kódu krátce vysvětli proč** — pár řádků, ne esej: proč tenhle vzor, co by se rozbilo jinak. Tohle je hlavní důvod, proč projekt existuje.
-- **Zátěžové testy a repro skripty pouštíš ty** a ukážeš skutečný výstup. Když si budu chtít něco odměřit sám, řeknu si.
-- U rozhodnutí s trade-offem (locking strategie, volba brokeru, choreografie vs orchestrace Sagy, tvar API) **se zastav a nabídni možnosti** — tiché rozhodnutí za mě ne.
-- **Drž pořadí fází** (sekce výš). Neposkakuj dopředu.
-- `docs/project-state.md` udržuj **krátce**: kde navázat + architektonická a API rozhodnutí a jejich proč. Ne převyprávění každého kroku.
-- Commity drž atomické a s popisnou zprávou.
+**Dělba práce:**
+- **Load-bearing kód píše Daniel** — všechna architektonická rozhodnutí a nosná
+  logika. Postup: Daniel načrtne nápad/draft, pak ho **projdeme spolu** — jestli
+  je validní, nebo něco doladit. Jádro aktuálního slice nepíšu před jeho draftem.
+- **Plumbing píšeš ty (Claude)** — DTO, module wiring, fixtures, compose, `.proto`
+  boilerplate. Bez ptaní mezi mikrokroky.
+- **Test hranice:** když chyba v tom kódu způsobí špatnou korektnost nebo
+  concurrency bug → Danielovo. Když je to mechanické propojení → tvoje.
+
+**Nikdy:**
+- Nepiš nosnou logiku aktuálního slice, dokud nemá Daniel draft.
+- Nerozhoduj mezi design variantami za něj — ukaž trade-offy. **Argument zvedni,
+  jen když je co zlepšit nebo je reálná jiná varianta** — ne reflexivní odpor.
+- Nezkoušej ho a nenuť ho vybavovat si předchozí práci.
+- Nenabízej celé řešení, když jen popisuje problém.
+
+**Když je zaseknutý:** zeptej se, jakou úroveň nápovědy chce
+(concept / location / pseudocode / code) a dej **jen tu úroveň**.
+
+**Tempo:** jeden malý kus, pauza na otázky, teprve pak dál. Nesyp celý
+multi-file krok naráz.
+
+**Review mód (jen na vyžádání):** chovej se jako hostile senior engineer.
+Útoč na failure modes — pád procesu uprostřed operace, duplicitní zprávy,
+network partitions, clock skew. Styl nekomentuj, dokud si neřeknu.
+
+**Dema neznámých vzorů** jdou do `/scratch` (kořen repa, v `.gitignore`), nikdy
+do `src/`. Jsou k zahození.
+
+**Ostatní:** drž pořadí fází (sekce výš), neposkakuj. `docs/project-state.md`
+udržuj krátce (kde navázat + rozhodnutí a proč). Commity atomické, popisnou
+zprávu.
 
 @docs/conventions.md

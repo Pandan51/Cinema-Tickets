@@ -34,6 +34,7 @@
     "@nestjs/graphql": "^13.4.2",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/typeorm": "^11.0.3",
+    "dataloader": "^2.2.3",
     "graphql": "^16.14.2",
     "ioredis": "^5.11.1",
     "pg": "^8.22.0",

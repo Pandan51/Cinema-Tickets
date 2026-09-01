@@ -9,13 +9,23 @@ import { Env, validateEnv } from './config/env.validation';
 import { RedisModule } from './redis/redis.module';
 import { GraphQLModule } from '@nestjs/graphql';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
+import { CatalogService } from './catalog/catalog.service';
+import { createCatalogLoaders } from './catalog/catalog.loaders';
 
 @Module({
   imports: [
-    GraphQLModule.forRoot<ApolloDriverConfig>({
+    // forRootAsync (ne forRoot) → potřebujeme DI: CatalogService do context
+    // factory. `context` volá Apollo NA KAŽDÝ request → tady vzniká čerstvá
+    // sada DataLoaderů s per-request cache/batch scope.
+    GraphQLModule.forRootAsync<ApolloDriverConfig>({
       driver: ApolloDriver,
-      autoSchemaFile: 'src/graphql/schema.graphql',
-      graphiql: true,
+      imports: [CatalogModule],
+      inject: [CatalogService],
+      useFactory: (catalog: CatalogService) => ({
+        autoSchemaFile: 'src/graphql/schema.graphql',
+        graphiql: true,
+        context: () => ({ loaders: createCatalogLoaders(catalog) }),
+      }),
     }),
     ConfigModule.forRoot({
       // Global znamená, že je dostupný všude

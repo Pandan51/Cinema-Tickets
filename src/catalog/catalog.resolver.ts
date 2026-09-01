@@ -1,8 +1,9 @@
-import { Resolver, Query, Args, ID, Parent } from '@nestjs/graphql';
+import { Resolver, Query, Args, ID, Parent, Context } from '@nestjs/graphql';
 import { EventModel } from './models/event.model';
 import { CatalogService } from './catalog.service';
 import { ResolveField } from '@nestjs/graphql';
 import { HallModel } from './models/hall.model';
+import type { GqlContext } from './catalog.loaders';
 
 @Resolver(() => EventModel)
 export class CatalogResolver {
@@ -21,7 +22,12 @@ export class CatalogResolver {
   }
 
   @ResolveField('hall', () => HallModel)
-  hall(@Parent() event: EventModel): Promise<HallModel> {
-    return this.catalogService.findHallById(event.hallId);
+  hall(
+    @Parent() event: EventModel,
+    @Context() ctx: GqlContext,
+  ): Promise<HallModel> {
+    // Nefiltruje dotaz hned — jen zaregistruje hallId. Všechna volání v rámci
+    // jednoho ticku se sbatchují do jediného `id IN (...)` (viz catalog.loaders).
+    return ctx.loaders.hall.load(event.hallId);
   }
 }

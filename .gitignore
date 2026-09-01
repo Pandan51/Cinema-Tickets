@@ -22,3 +22,7 @@ Thumbs.db
 
 # test / coverage
 /coverage
+
+# scratch — dema neznámých vzorů, k zahození (viz working agreement)
+/scratch/*
+!/scratch/.gitkeep

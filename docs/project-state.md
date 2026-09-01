@@ -1,4 +1,15 @@
-## Aktuální stav (poslední session: 2026-07-24)
+## Aktuální stav (poslední session: 2026-08-11)
+
+**PŘÍŠTÍ AKCE:** Pomalu **projít hotový Krok 3** s Danielem — orientace v kódu,
+ne nový vývoj. Průchod začíná u resolveru (`ctx.loaders.hall.load()` — resolver
+už nesahá na DB), další kus = **loader samotný** (`catalog.loaders.ts`), pak
+service batch + wiring. Jeden kus, pauza, teprve pak dál. Teprve po pochopení
+Kroku 3 jde **Krok 2b** (`HallModel.seats`, N+1 o patro níž). Kód Kroku 3 je
+napsaný, **necommitnutý** (viz nová dělba práce níž — jádro měl psát Daniel).
+
+**NOVÁ DĚLBA PRÁCE (2026-08-12):** load-bearing logiku píše Daniel (draft →
+projdeme spolu), Claude jen plumbing, po malých kusech. Plné znění v CLAUDE.md.
+Krok 3 vznikl ještě za starého code-first režimu — proto ho jen procházíme.
 
 **Fáze 1 i Fáze 2 HOTOVÉ.** Hold lifecycle běží na Redisu, book/release ověřené
 zátěžovými testy. Sedadlo má stav/verzi na `EventSeat` (Seat×Event).
@@ -13,19 +24,31 @@ Hotové kroky:
 - **Krok 1** — `events` + `event(id)` query, `EventModel { id, title, startsAt }`.
   `startsAt` přes scalar `GraphQLISODateTime`. `event(id)` vrací `null` (ne 404) na
   neexistující id; arg typovaný jako `ID`.
-- **Krok 2a (rozpracované)** — `HallModel`, nested `EventModel.hall` přes
-  `@ResolveField('hall')`. Záměrně **lazy field resolution, ne eager join**:
-  `Event` entita má explicitní scalar `hallId` (vedle `@ManyToOne`+`@JoinColumn`),
-  `EventModel` nese `hallId` jako plain prop (ne `@Field`), resolver bere
-  `@Parent().hallId` → `CatalogService.findHallById()`. `TypeOrmModule.forFeature`
-  doplněn o `Hall`.
+- **Krok 2a** — `HallModel`, nested `EventModel.hall` přes `@ResolveField('hall')`.
+  Záměrně **lazy field resolution, ne eager join**: `Event` entita má explicitní
+  scalar `hallId` (vedle `@ManyToOne`+`@JoinColumn`), `EventModel` nese `hallId`
+  jako plain prop (ne `@Field`), resolver bere `@Parent().hallId`.
+  `TypeOrmModule.forFeature` doplněn o `Hall`. Tenhle krok byl vědomá N+1 baseline.
+- **Krok 3 (DataLoader)** — N+1 z Kroku 2a vyřešen **per-request DataLoaderem**.
+  Zvolena **context-factory cesta, ne `Scope.REQUEST` provider**: `GraphQLModule`
+  přepnut `forRoot`→`forRootAsync`, injektuje `CatalogService`, `context: () =>
+  ({ loaders: createCatalogLoaders(catalog) })` staví čerstvé loadery per request
+  (Apollo volá `context` per request → per-request cache/batch scope). Resolver
+  `hall` volá `ctx.loaders.hall.load(hallId)` místo přímého service dotazu.
+  `catalog.loaders.ts` drží factory + typ `GqlContext`; `CatalogService.findHallsByIds`
+  dělá batch `WHERE id IN (...)`, přemapování na pořadí/duplicitu klíčů řeší loader
+  (kontrakt DataLoaderu). **Proč context-factory:** `Scope.REQUEST` je nakažlivý
+  (zrequest-scopne celý injection strom resolverů → per-request instancování), tady
+  resolvery zůstávají singletony a lifecycle loaderu je explicitní. Ověřeno query
+  logem: `events { hall }` spadlo ze **7 dotazů na 2** (6 hallId zdedupeno do `IN`
+  se 3 params), data identická.
 
-**KDE NAVÁZAT:** Krok 2a funguje, ale záměrně produkuje **N+1** (`events { hall }` →
-1 dotaz na eventy + 1 na hall per event). Změřit v query logu, pak **Krok 3 —
-DataLoader** (batch hall lookupů do jednoho `WHERE id IN (...)`, per-request scope).
-Pak **Krok 2b** — `SeatModel` + `HallModel.seats` přes `@ResolveField` (N+1 se
-zanoří o úroveň hloubš). `SeatModel` už existuje, není zapojený. Ceny zatím
-nemodelované (žádné pole na entitě) — samostatné rozhodnutí (per-event vs per-tier).
+**KDE NAVÁZAT:** **Krok 2b** — `SeatModel` + `HallModel.seats` přes `@ResolveField`.
+N+1 se zanoří o úroveň hloub (`events { hall { seats } }`) → nový DataLoader
+`seatsByHall`: batch `WHERE hallId IN (...)`, ale batchFn musí **group-by hallId**
+(one-to-many, ne one-to-one jako u hall) a vrátit `Seat[]` per klíč. `SeatModel` už
+existuje, není zapojený. Ceny zatím nemodelované (žádné pole na entitě) — samostatné
+rozhodnutí (per-event vs per-tier), nechané na později.
 
 **Fáze 2 (Redis holds) — produkční cesta:**
 - **`hold`** (`POST .../hold`, service `hold()`) — Redis `SET key holderId NX PX ttl`.

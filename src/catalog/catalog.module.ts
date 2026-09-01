@@ -12,5 +12,8 @@ import { CatalogResolver } from './catalog.resolver';
 @Module({
   imports: [TypeOrmModule.forFeature([Hall, Seat, Event, EventSeat])],
   providers: [CatalogService, CatalogResolver],
+  // Export → GraphQLModule (app.module) si CatalogService injektne do své
+  // context factory, kde z něj per request staví DataLoadery.
+  exports: [CatalogService],
 })
 export class CatalogModule {}
